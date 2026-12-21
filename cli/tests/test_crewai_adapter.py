@@ -60,7 +60,7 @@ def test_native_kickoff_and_trace_for_all_entrypoints(offline, monkeypatch):
     assert calls == [["s1"]]
     assert Path("runs/latest/otel-trace.json").is_file()
     assert CrewAIAdapter().inspect("runs/latest").engine["type"] == "crewai"
-    replay = runner.invoke(cli, ["replay", "runs/latest", "-o", "replay-result"])
+    replay = runner.invoke(cli, ["replay", "runs/latest", "--freeze-model-calls", "-o", "replay-result"])
     assert replay.exit_code != 0 and "CrewAI replay is unsupported" in replay.output
     assert not Path("replay-result/run.json").exists()
     cases = sorted(SUITE.glob("*/Loopfile.yaml"))
@@ -173,3 +173,16 @@ def test_invalid_graph_rejected_before_startup(tmp_path, problem):
     with pytest.raises(RuntimeError, match="unknown|cycle|unique"):
         CrewAIAdapter().run(loop, output_dir=tmp_path)
     assert not (tmp_path / "run.json").exists()
+
+
+def test_adapter_diff_and_independent_text_checks():
+    from copy import deepcopy
+
+    adapter = CrewAIAdapter()
+    path = Path(__file__).resolve().parents[2] / "tests/conformance/simple-loop/Loopfile.yaml"
+    first = adapter.parse(path.read_text())
+    changed = deepcopy(first)
+    changed.verify.syntactic = ["greeting.txt:contains:hello"]
+    assert adapter.diff(first, changed).classification == "breaking"
+    assert adapter.verify_artifacts(changed, {"greeting.txt": "hello"}, {"judge:correctness>=80": 90}).all_passed
+    assert not adapter.verify_artifacts(changed, {"greeting.txt": "bye"}, {"judge:correctness>=80": 90}).all_passed

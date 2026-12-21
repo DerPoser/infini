@@ -15,9 +15,13 @@ capabilities:
   run_loop: true
   verify: true
   inspect_trace: true
-  replay: false
-  diff: false
+  replay: true
+  diff: true
+  memory: true
+  tools_mcp: false
+  dag_parallel: false
   budget: true
+  verification: true
   trace_export: true
 
 install:

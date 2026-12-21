@@ -9,14 +9,19 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from graphlib import CycleError, TopologicalSorter
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
+from uuid import uuid4
 
 import yaml
 
+from .adapter_diff import diff
+from .adapter_memory import AdapterMemory
+from .adapter_verification import verify_artifacts
 from .mock import mock_execute, mock_verify
-from .parse import Loopfile, Step, parse, to_dict
+from .parse import Loopfile, ParseError, Step, parse, to_dict
 from .trace import (
     CheckResult,
     StepTrace,
@@ -87,7 +92,7 @@ def _task_completed(output):
     _on_step.get()(output)
 
 
-def _kickoff(runtime, loop, ordered, record):
+def _kickoff(runtime, loop, ordered, record, restored, context):
     class LocalModel(runtime.BaseLLM):
         """Return a receipt for the actual prompt, including Task.context."""
 
@@ -102,7 +107,7 @@ def _kickoff(runtime, loop, ordered, record):
     agents = {
         a.name: runtime.Agent(
             role=a.name,
-            goal=loop.objective,
+            goal=loop.objective + ("\n" + "\n".join(context) if context else ""),
             backstory=f"Loopfile role {a.role}",
             llm=LocalModel(model=f"offline/{a.model_tier}"),
             allow_delegation=False,
@@ -120,9 +125,18 @@ def _kickoff(runtime, loop, ordered, record):
             # An omitted context would also include unrelated sibling tasks.
             context=[tasks[parent] for parent in step.depends_on],
         )
+    # A task used as context need not be scheduled again. The local model
+    # returns only a JSON receipt, which can be reconstructed exactly.
+    for previous in restored:
+        task = tasks[previous.id]
+        task.output = runtime.TaskOutput(
+            name=task.name, description=task.description, agent=previous.agent,
+            expected_output=task.expected_output,
+            raw=json.dumps({"input_sha256": previous.extensions["crewai"]["input_sha256"]}),
+        )
     crew = runtime.Crew(
         agents=list(agents.values()),
-        tasks=list(tasks.values()),
+        tasks=list(tasks.values())[len(restored):],
         process=runtime.Process.sequential,
         task_callback=_task_completed,
         tracing=False,
@@ -170,6 +184,19 @@ def _exhausted(trace, limits):
     return False
 
 
+def _snapshot(loop):
+    """Keep only offline inputs. Do not copy tool configs or payment details."""
+    raw = to_dict(loop)
+    for key in ("ENGINE", "STATE", "LESSONS", "TOOLS", "description"):
+        raw.pop(key)
+    raw["BUDGET"] = {k: v for k, v in raw["BUDGET"].items()
+                     if k in ("dollars", "minutes", "tokens") and v is not None}
+    for step in raw["STEPS"]:
+        if step["retry"] is None:
+            del step["retry"]
+    return raw
+
+
 class CrewAIAdapter:
     """Map Loopfile agents and dependencies to a native sequential Crew."""
 
@@ -178,6 +205,8 @@ class CrewAIAdapter:
     type = "execution"
     min_engine_version = "1.15.54"
     parse = staticmethod(parse)
+    diff = staticmethod(diff)
+    verify_artifacts = staticmethod(verify_artifacts)
 
     def run(
         self,
@@ -191,6 +220,60 @@ class CrewAIAdapter:
             raise RuntimeError(
                 "CrewAI supports --mock only. Live providers are disabled."
             )
+        memory = AdapterMemory(loopfile, output_dir, self.name)
+        return self._execute(loopfile, output_dir, max_iterations, verbose,
+                             memory.recall(), memory=memory)
+
+    def replay(self, run_dir, from_step=None, mutations=None, *, output_dir=None) -> Trace:
+        """Resume at the first occurrence of a task with its original context."""
+        source = self.inspect(run_dir)
+        checkpoint = source.extensions.get(self.name, {})
+        if checkpoint.get("mock") is not True or "loop" not in checkpoint:
+            raise ValueError("Missing offline CrewAI checkpoint. Run the Loopfile again.")
+        if mutations is None:
+            mutations = {}
+        if not isinstance(mutations, dict) or set(mutations) - {"name", "action"} or any(
+            not isinstance(v, str) or not v.strip() for v in mutations.values()
+        ):
+            raise ValueError("CrewAI accepts only name and action mutations")
+        try:
+            loop = parse(yaml.safe_dump(checkpoint["loop"]))
+            ordered = _ordered_steps(loop)
+            if from_step is None:
+                from_step = ordered[0].id
+            index = [step.id for step in ordered].index(from_step)
+            if len(source.steps) <= index or source.steps[index].id != from_step:
+                raise ValueError(f"No recorded step {from_step}")
+            prefix = source.steps[:index]
+            for step, saved in zip(ordered, prefix):
+                info = saved.extensions[self.name]
+                costs = (saved.cost["tokens"]["total"], saved.cost["dollars"], saved.cost["minutes"])
+                if any(not isfinite(cost) or cost < 0 for cost in costs):
+                    raise ValueError("Invalid CrewAI checkpoint budget")
+                if (saved.id != step.id or saved.status != "ok" or info["iteration"] != 1
+                        or not re.fullmatch(r"[a-f0-9]{64}", info["input_sha256"])):
+                    raise ValueError("Invalid CrewAI checkpoint prefix")
+            for key, value in mutations.items():
+                setattr(ordered[index], key, value)
+            loop = parse(yaml.safe_dump(_snapshot(loop)))
+            limit = source.extensions["loop_brakes"]["iterations"]
+            context = checkpoint.get("context", [])
+            if type(limit) is not int or limit < 1:
+                raise ValueError("Invalid CrewAI checkpoint iteration limit")
+            if not isinstance(context, list) or not all(isinstance(item, str) for item in context):
+                raise ValueError("Invalid CrewAI checkpoint context")
+        except (ParseError, TypeError, KeyError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Cannot restore CrewAI step {from_step}: {exc}") from exc
+        dest = Path(output_dir) if output_dir is not None else Path("runs") / f"replay-{uuid4().hex}"
+        if dest.resolve().is_relative_to(Path(run_dir).resolve()):
+            raise ValueError("Replay destination must be outside the original run")
+        dest.mkdir(parents=True, exist_ok=False)
+        return self._execute(loop, dest, limit, False, context, restored=prefix,
+                             original_hash=None if mutations else source.loopfile_hash,
+                             replay_of=str(Path(run_dir) / "run.json"), from_step=from_step)
+
+    def _execute(self, loopfile, output_dir, max_iterations, verbose, context, *,
+                 memory=None, restored=(), replay_of=None, from_step=None, original_hash=None):
         ordered = _ordered_steps(loopfile)
         agents = {a.name: a for a in loopfile.agents}
         limits = _limits(loopfile, max_iterations)
@@ -202,7 +285,19 @@ class CrewAIAdapter:
         )
         trace.provenance = {"artifact_hashes": {}, "adapter": self.name}
         trace.extensions["loop_brakes"] = limits.copy()
-        trace.extensions["crewai"] = {"mock": True, "process": "sequential"}
+        trace.loopfile_hash = original_hash or trace.loopfile_hash
+        trace.replay_of = replay_of
+        trace.replay_from_step = from_step
+        trace.extensions["crewai"] = {
+            "mock": True, "process": "sequential", "loop": _snapshot(loopfile),
+            "context": context, "restored": len(restored),
+        }
+        for previous in restored:
+            trace.steps.append(previous)
+            trace.budget["spent_tokens"] += previous.cost["tokens"]["total"]
+            for unit, digits in (("dollars", 4), ("minutes", 2)):
+                key = f"spent_{unit}"
+                trace.budget[key] = round(trace.budget[key] + previous.cost[unit], digits)
         if loopfile.tools:
             from .mcp_runtime import plan_mcp_runtime
 
@@ -259,8 +354,9 @@ class CrewAIAdapter:
                     raise _BudgetReached
                 for iteration in range(1, limits["iterations"] + 1):
                     trace.iterations = iteration
-                    completed = []
-                    _kickoff(runtime, loopfile, ordered, record)
+                    prefix = restored if iteration == 1 else ()
+                    completed = [s.id for s in prefix]
+                    _kickoff(runtime, loopfile, ordered, record, prefix, context)
                     if len(completed) != len(ordered):
                         raise RuntimeError("CrewAI did not complete all tasks")
                     if self.verify(loopfile, trace):
@@ -274,6 +370,10 @@ class CrewAIAdapter:
                 raise RuntimeError(f"CrewAI execution failed: {exc}") from exc
 
         finalize_trace(trace, outcome)
+        if memory is not None:
+            receipts = {s.id: {key: s.extensions["crewai"]["input_sha256"] for key in s.artifacts}
+                        for s in trace.steps}
+            memory.remember(trace, outputs=receipts)
         save_trace(trace, path)
         if verbose:
             print(
