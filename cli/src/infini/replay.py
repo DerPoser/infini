@@ -48,6 +48,8 @@ def replay(
     run_dir = Path(run_dir)
     trace_path = run_dir / "run.json" if (run_dir / "run.json").exists() else run_dir
     original = load_trace(trace_path)
+    if original.get("engine", {}).get("type") == "crewai":
+        raise ValueError("CrewAI replay is unsupported. Run the original Loopfile with --engine crewai --mock.")
 
     if from_step is None:
         from_step = original["steps"][0]["id"] if original.get("steps") else "s1"

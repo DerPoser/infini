@@ -1,0 +1,40 @@
+LOOPFILE: "1.0"
+name: release-review-loop
+version: 1.0.0
+description: Exercise the join between two independent release checks with synthetic canary data.
+
+OBJECTIVE: >-
+  Prepare a release review for build 714 with 12 failed requests out of 10000
+  and a p95 latency of 210 ms against limits of 0.1% errors and 250 ms.
+
+AGENTS:
+  - { name: reliability, role: verifier, model_tier: haiku }
+  - { name: performance, role: verifier, model_tier: haiku }
+  - { name: reviewer, role: critic, model_tier: sonnet }
+
+STEPS:
+  - id: errors
+    name: Compare the failure rate with the error limit
+    action: check_error_rate
+    uses: reliability
+    produces: [errors.md]
+  - id: latency
+    name: Compare p95 latency with its limit
+    action: check_latency
+    uses: performance
+    produces: [latency.md]
+  - id: review
+    name: Record both results and flag any exceeded limit for human review
+    action: assemble_release_review
+    uses: reviewer
+    depends_on: [errors, latency]
+    produces: [review.md]
+
+# Offline verification checks trace artifacts only. No deployment is triggered.
+VERIFY:
+  syntactic: ["errors.md:exists", "latency.md:exists", "review.md:exists"]
+  semantic: []
+  confidence_threshold: 0
+
+BUDGET: { dollars: 2, minutes: 8, tokens: 20000 }
+STOP_WHEN: [all_verify_passed, iterations>=1]

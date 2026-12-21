@@ -1,0 +1,24 @@
+LOOPFILE: "1.0"
+name: crewai-loop
+version: 1.0.0
+description: Run one CrewAI task and check the artifact name in the offline trace.
+
+OBJECTIVE: Draft a changelog entry for a fix that preserves leading zeros in exported postal codes.
+
+AGENTS:
+  - { name: editor, role: builder, model_tier: haiku }
+
+STEPS:
+  - id: draft
+    name: Write the changelog entry
+    action: draft_changelog_entry
+    uses: editor
+    produces: [entry.md]
+
+VERIFY:
+  syntactic: ["entry.md:exists"]
+  semantic: []
+  confidence_threshold: 0
+
+BUDGET: { dollars: 1, minutes: 5 }
+STOP_WHEN: [all_verify_passed, iterations>=1]

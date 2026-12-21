@@ -1,0 +1,33 @@
+LOOPFILE: "1.0"
+name: incident-handoff-loop
+version: 1.0.0
+description: Trace a handoff between two roles using a synthetic incident timeline.
+
+OBJECTIVE: >-
+  Draft a shift handoff for incident INC-27, where the export queue stalled
+  at 09:10 UTC, resumed at 09:24 UTC and still had 42 pending jobs at 09:30 UTC.
+
+AGENTS:
+  - { name: analyst, role: researcher, model_tier: haiku }
+  - { name: coordinator, role: planner, model_tier: sonnet }
+
+STEPS:
+  - id: timeline
+    name: Separate the interruption from the remaining backlog
+    action: extract_timeline
+    uses: analyst
+    produces: [timeline.md]
+  - id: handoff
+    name: Summarize the timeline and flag the next queue check
+    action: draft_shift_handoff
+    uses: coordinator
+    depends_on: [timeline]
+    produces: [handoff.md]
+
+VERIFY:
+  syntactic: ["timeline.md:exists", "handoff.md:exists"]
+  semantic: []
+  confidence_threshold: 0
+
+BUDGET: { dollars: 1, minutes: 6 }
+STOP_WHEN: [all_verify_passed, iterations>=1]

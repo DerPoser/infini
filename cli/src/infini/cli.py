@@ -38,7 +38,7 @@ from .certify import print_report as print_cert_report
 from .conformance import run_conformance
 from .db import init_db
 from .diff import diff as diff_cmd
-from .engine import run as run_loop
+from .engine_dispatch import run_engine
 from .inspect import inspect as inspect_trace
 from .parse import ParseError, parse_file
 from .registry_cli import register_registry_commands
@@ -112,10 +112,8 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
         pass
 
     # ── Engine routing ──
-    if engine == "crewai":
-        console.print("[red]✗ Engine 'crewai' is not implemented.[/red]")
-        console.print("[dim]The CrewAI adapter is not built yet (status: not built). See adapters/crewai/adapter.yaml[/dim]")
-        sys.exit(1)
+    if engine == "crewai" and plan:
+        raise click.UsageError("--plan cannot be used with the CrewAI engine.")
 
     if engine in ("autogen", "mastra", "openai-agents"):
         console.print(f"[red]✗ Engine '{engine}' is not implemented.[/red]")
@@ -207,7 +205,7 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
         console.print(f"[dim]  review: {result['review']}[/dim]")
         return
 
-    if not mock:
+    if not mock and engine in ("infini", "reference"):
         # Live execution via MCP — talks to real LLMs
         from .live_engine import run_live
         try:
@@ -241,14 +239,13 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
             sys.exit(1)
         return
 
-    trace = run_loop(
-        lf,
-        output_dir=output,
-        mock=mock,
-        max_iterations=max_iterations,
-        verbose=not quiet,
-        working_dir=work_dir,
-    )
+    try:
+        trace = run_engine(
+            engine, lf, output_dir=output, mock=mock, max_iterations=max_iterations,
+            verbose=not quiet, working_dir=work_dir,
+        )
+    except (ImportError, RuntimeError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
 
     # Store run output to memory (best-effort, doesn't affect trace)
     try:
@@ -263,7 +260,8 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
     except Exception:
         pass
 
-    emit_run_telemetry(engine, trace.outcome, lf.name, mock)
+    if engine != "crewai":  # CrewAI offline mode never sends telemetry.
+        emit_run_telemetry(engine, trace.outcome, lf.name, mock)
 
     if otel:
         from .otel import export_trace_to_otel_json
@@ -280,7 +278,8 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
         console.print(f"[dim]  signed: ed25519:{pub_hex[:16]}... (trace hash: {updated_data['provenance']['canonical_hash'][:23]}...)[/dim]")
 
     if trace.outcome == "verified":
-        console.print(f"\n[green]✓ shipped.[/green] trace: {Path(output) / 'run.json'}")
+        status = "offline simulation verified" if engine == "crewai" else "shipped"
+        console.print(f"\n[green]✓ {status}.[/green] trace: {Path(output) / 'run.json'}")
     elif trace.outcome == "budget_exceeded":
         console.print(f"\n[red]✗ budget exceeded.[/red] trace: {Path(output) / 'run.json'}")
         sys.exit(1)
@@ -307,7 +306,10 @@ def inspect(run_dir: str, web: bool):
 @click.option("-o", "--output", default=None, help="Output directory for the replay trace.")
 def replay(run_dir: str, step: str | None, freeze_model_calls: bool, output: str | None):
     """Replay a run from a specific step."""
-    replay_trace(run_dir, from_step=step, freeze_model_calls=freeze_model_calls, output_dir=output)
+    try:
+        replay_trace(run_dir, from_step=step, freeze_model_calls=freeze_model_calls, output_dir=output)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @cli.command()
@@ -418,22 +420,29 @@ def conformance(conformance_dir: str, engine: str, mock: bool):
 
 @cli.command()
 @click.argument("adapter_path", type=click.Path(exists=True))
-@click.option("--engine", default="infini", help="Engine to certify against.")
+@click.option("--engine", default=None, help="Defaults to crewai for CrewAI, infini otherwise.")
 @click.option("--mock/--live", default=True, help="Use mock mode (default).")
 @click.option("--conformance-dir", default=None, help="Conformance test directory (default: tests/conformance/).")
 @click.option("-o", "--output", default=None, help="Output directory for certification report (default: registry/certifications/).")
-def certify(adapter_path: str, engine: str, mock: bool, conformance_dir: str | None, output: str | None):
+def certify(adapter_path: str, engine: str | None, mock: bool, conformance_dir: str | None, output: str | None):
     """Certify an adapter against the INFINI spec."""
-    report = certify_adapter(
-        adapter_path,
-        engine=engine,
-        mock=mock,
-        conformance_dir=conformance_dir,
-        output_dir=output,
-    )
+    try:
+        report = certify_adapter(
+            adapter_path, engine=engine, mock=mock,
+            conformance_dir=conformance_dir, output_dir=output,
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
     print_cert_report(report)
-    console.print(f"\n[dim]JSON: registry/certifications/{report.adapter_name}.json[/dim]")
-    console.print(f"[dim]Markdown: registry/certifications/{report.adapter_name}.md[/dim]")
+    if not report.conformance_results:
+        sys.exit(1)
+    directory = Path(output or "registry/certifications")
+    console.print(f"\n[dim]JSON: {directory / report.adapter_name}.json[/dim]")
+    console.print(f"[dim]Markdown: {directory / report.adapter_name}.md[/dim]")
+    if any(r.status == "fail" for r in report.conformance_results) or not any(
+        r.status == "pass" for r in report.conformance_results
+    ):
+        sys.exit(1)
 
 
 @cli.command()
