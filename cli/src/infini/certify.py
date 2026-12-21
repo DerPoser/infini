@@ -113,6 +113,13 @@ def certify(
     manifest = load_adapter_manifest(adapter_path)
 
     notes: list[str] = []
+    execute = run_loop
+    if engine == "hermes":
+        if not mock:
+            raise ValueError("Hermes certification requires offline mode")
+        from .hermes import run as execute
+        notes.append("Offline simulation via infini-reference. Live Hermes execution is untested here.")
+
 
     if manifest is None:
         notes.append(f"No adapter.yaml manifest found at {adapter_path}")
@@ -184,7 +191,7 @@ def certify(
             try:
                 lf = parse_file(loopfile_path)
                 run_dir = Path("runs/certify") / name / test_name
-                trace = run_loop(
+                trace = execute(
                     lf,
                     output_dir=run_dir,
                     mock=mock,

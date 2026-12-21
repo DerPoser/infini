@@ -18,7 +18,8 @@ This document catalogs the current implementation status, test coverage, and unb
 | **Pre-Action Governance Hook** | **Works (hook present)** | Hook present; integration test skipped when Birkin isn't installed | `governance.py`, `test_birkin_integration.py` |
 | **3-Agent Orchestrator (`--plan`)** | **Simulated** | Sequential in-process demo returning template step strings and simulated verdict (`outcome: "simulated"`) | `orchestrator.py` |
 | **LangGraph Adapter** | **Mock only** | Loopfile to StateGraph translation & mock trace simulation | `adapters/langgraph/`, `test_langgraph_adapter.py` |
-| **Hermes / OpenClaw / Local** | **Mock only** | Manifest compatibility and simulated trace generation | `adapters/`, `test_certify.py` |
+| **Hermes** | **Local text execution** | Explicit live SDK calls, dependency outputs and deterministic checks. Offline conformance uses simulation. | [Guide](adapters/hermes/README.md), `test_hermes.py` |
+| **OpenClaw / Local** | **Mock only** | Manifest compatibility and simulated trace generation | `adapters/`, `test_certify.py` |
 | **CrewAI / AutoGen / Mastra / Live Multi-Agent** | **Not built** | Manifest stubs or unimplemented live runtime execution; CLI fails closed | `adapters/` |
 
 ---
@@ -34,5 +35,5 @@ This document catalogs the current implementation status, test coverage, and unb
 ## 3. Deferred Items
 
 1. **Live Concurrent Multi-Agent Execution:** `--plan` is a sequential simulated demo, and SQLite is a local coordination bus rather than a distributed scheduler.
-2. **Live External Framework Adapters:** LangGraph, Hermes, OpenClaw, CrewAI, AutoGen, and Mastra remain mock-only or stubs to keep the core CLI zero-config offline.
+2. **Live External Framework Adapters:** LangGraph, OpenClaw, CrewAI, AutoGen, and Mastra remain mock-only or stubs to keep the core CLI zero-config offline.
 3. **Observatory UI Packaging:** `observatory-ui/` is a separate Next.js app in the repo and does not start from a plain `pip install infini-cli`.

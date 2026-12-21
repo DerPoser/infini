@@ -1,0 +1,27 @@
+LOOPFILE: "1.0"
+name: local-brief
+version: 1.0.0
+OBJECTIVE: "The public library opens on Saturday at 10 AM. Write a short notice."
+ENGINE: {type: hermes, adapter: adapters/hermes}
+AGENTS:
+  - name: editor
+    role: builder
+    model_tier: local
+    prompt: "Use plain English. Preserve the day and time."
+STEPS:
+  - id: draft
+    name: Draft
+    action: "State the opening time in one sentence."
+    uses: editor
+  - id: notice
+    name: Notice
+    action: "Return the draft as a short sign for the front door."
+    uses: editor
+    depends_on: [draft]
+    produces: [notice.txt]
+VERIFY:
+  syntactic: ["steps:all_executed", "notice.txt:non_empty"]
+  semantic: []
+  confidence_threshold: 0
+BUDGET: {dollars: 1, minutes: 3, tokens: 16000}
+STOP_WHEN: [all_verify_passed, "iterations>=1"]

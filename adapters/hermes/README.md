@@ -1,144 +1,79 @@
-# INFINI × Hermes Adapter
+# Run text steps with Hermes
 
-> **Hermes is the governed operating system.** This adapter lets any Loopfile run as a governed Hermes operation — with memory, audit trails, budget policy, and escalation.
+Use `--engine hermes --live` to send a Loopfile to the installed Nous Research
+Hermes Agent SDK, one text turn per step. This works with a local model and
+does not require a separate Hermes gateway. The CLI defaults to offline simulation.
+An ENGINE block alone never opts a run into inference.
 
-INFINI is not another agent framework. INFINI is the **portable loop standard** that sits above runtimes. Hermes handles governance; this adapter translates a Loopfile into a governed Hermes operation.
+## Try it offline
 
-Use this adapter when you need:
+From the repository root, with the core CLI installed, run
 
-- **policy** — declare what the loop may and may not do
-- **memory** — let the loop remember across runs
-- **escalation** — hand off to a human when confidence drops or budget is hit
-- **audit trails** — every decision, every token, every artifact, signed
-- **business-objective alignment** — tie loop outcomes to org objectives
-
-For pure execution (browser actions, repo edits, terminal commands), use the [OpenClaw adapter](../openclaw/) instead. For combined governance + execution, see the [hybrid demo](../../examples/hybrid-hermes-openclaw/).
-
----
-
-## Architecture
-
-```text
-Loopfile
-  ↓
-INFINI Parser + Validator
-  ↓
-Hermes Adapter              ← you are here
-  ↓
-Hermes governed operation
-  ↓
-Trace + Verification + Replay
+```sh
+infini run adapters/hermes/examples/local-brief.yaml --engine hermes --mock -o runs/brief-mock
+infini inspect runs/brief-mock
 ```
 
-The Hermes adapter is responsible for translating Loopfile primitives (`AGENTS`, `STEPS`, `VERIFY`, `BUDGET`) into Hermes governance primitives. It does not itself execute agent actions; it routes execution to either a Hermes-native agent or, in hybrid mode, to the OpenClaw adapter.
+The mock trace identifies the reference simulator in
+`extensions.hermes.executor`. Its costs and artifacts are simulated.
 
----
+## Run with a local model
 
-## Install
+Use a virtual environment and an unmetered, keyless local server implementing
+OpenAI-compatible streaming Chat Completions. The example uses port 8080 and
+the model name `qwen2.5-0.5b-instruct`. Set both variables to match your server.
 
-```bash
-pip install infini-cli[hermes]
+```sh
+python -m pip install -e '.[hermes]'
+export INFINI_HERMES_BASE_URL=http://127.0.0.1:8080/v1
+export INFINI_HERMES_MODEL=qwen2.5-0.5b-instruct
+infini run adapters/hermes/examples/local-brief.yaml --engine hermes --live -o runs/brief
+infini inspect runs/brief
 ```
 
-The adapter is bundled with the INFINI CLI but registered only when the `hermes` extra is installed.
+The first turn drafts a library notice. The second receives the draft through
+`depends_on` and writes the final response to a fresh subdirectory of
+`runs/brief`. Read the relative path in `steps[1].artifacts[0]` and the response
+in `steps[1].extensions.hermes.output` in `run.json`. Treat the trace as private
+when responses contain sensitive material.
 
----
+The endpoint must use HTTP on 127.0.0.1 or [::1] with an explicit port.
+Use a trusted local server. A loopback address cannot guarantee that the server
+itself does not forward data. Each turn runs in a separate Python process with
+a fresh Hermes home, no inherited provider keys, no context files, memory or
+tools. The configured model applies to all agents. The adapter passes the
+objective, agent role and prompt, step action and direct dependency responses
+as JSON via stdin. The SDK can query the server for model metadata.
 
-## Configure
+## Supported live runs
 
-A Loopfile declares its engine via the `ENGINE` block:
+- Steps execute in dependency order. A step may declare one relative UTF-8
+  text output. Each iteration has its own output directory.
+- Supported checks are `schema:valid`, `steps:all_executed`, and `exists`,
+  `non_empty`, `valid_json` or `contains:TEXT` on declared outputs.
+- The process timeout uses the remaining minute budget. Token and estimated
+  dollar caps are checked after each call, so the final call can overshoot.
+  A local model with no known price records zero and a cost status of
+  `unknown`. This is not a billing receipt. STOP_WHEN supports
+  `all_verify_passed` and limits on iterations, tokens, cost or dollars.
+- A failed, incomplete, empty or timed-out response stops the run with a
+  nonzero exit. Inspect `extensions.hermes.error`. There is no live fallback.
+- Tools, commands, semantic judges, automatic retries, persistent state,
+  governance settings and wallet payments are outside this text runner.
+  The older governance examples remain offline examples. The legacy
+  `HermesVerifyAdapter` is separate from step execution.
 
-```yaml
-ENGINE:
-  type: hermes
-  adapter: adapters/hermes
-  governance:
-    memory: true
-    audit_log: true
-    budget_policy: strict       # strict | advisory | off
-    escalation_policy: enabled  # enabled | disabled
+## Check the adapter
+
+```sh
+python -m pytest -q cli/tests/test_hermes.py
+infini conformance tests/conformance --engine hermes --mock
+infini certify adapters/hermes --engine hermes --mock -o runs/hermes-report
 ```
 
-| Field                  | Values                 | Meaning |
-| ---------------------- | ---------------------- | ------- |
-| `type`                 | `hermes`               | Selects this adapter. |
-| `adapter`              | `adapters/hermes`      | Adapter module path. |
-| `governance.memory`    | bool                   | Persist lessons and decisions across runs. |
-| `governance.audit_log` | bool                   | Sign every step's trace entry. |
-| `governance.budget_policy` | `strict` \| `advisory` \| `off` | In `strict`, exceeding budget aborts the run. In `advisory`, it warns. `off` disables enforcement. |
-| `governance.escalation_policy` | `enabled` \| `disabled` | If enabled, the loop pauses and notifies a human when confidence drops below threshold or a verifier fails twice in a row. |
+Both corpus commands exercise the offline adapter. To exercise installed Hermes
+with the local server above and the same environment variables, run
 
-See [`adapter.yaml`](adapter.yaml) for the adapter's own manifest.
-
----
-
-## Use Hermes for
-
-- **policy** — declarative constraints on agent behavior
-- **memory** — durable, queryable run history
-- **escalation** — structured human-in-the-loop handoff
-- **audit trails** — signed, append-only decision logs
-- **business-objective alignment** — link loop outcomes to OKRs
-- **agent governance** — who can run what, when, with what budget
-
----
-
-## Examples
-
-Three Loopfiles ship with this adapter:
-
-| Loopfile | What it demonstrates |
-| -------- | -------------------- |
-| [`governed-growth-loop.yaml`](examples/governed-growth-loop.yaml) | A growth-marketing loop with strict budget policy and audit logging. |
-| [`claim-audit-loop.yaml`](examples/claim-audit-loop.yaml) | An insurance-claims audit loop with escalation on low confidence. |
-| [`recovery-loop.yaml`](examples/recovery-loop.yaml) | An incident-recovery loop with memory across incidents. |
-
-Run any of them:
-
-```bash
-infini run adapters/hermes/examples/claim-audit-loop.yaml
+```sh
+INFINI_TEST_HERMES=1 python -m pytest -q cli/tests/test_hermes.py -k installed_hermes
 ```
-
----
-
-## Conformance
-
-This adapter implements:
-
-| Capability       | Status |
-| ---------------- | :----: |
-| Parse Loopfile   |   ✅   |
-| Run Loop         |   ✅   |
-| Verify           |   ✅   |
-| Inspect Trace    |   ✅   |
-| Replay           |   ✅   |
-| Diff             |   🚧   |
-
-The full conformance row lives in [`spec/compatibility.md`](../../spec/compatibility.md).
-
----
-
-## Governance hooks
-
-The Hermes adapter emits governance-specific fields in the trace:
-
-```json
-{
-  "governance": {
-    "policy_violations": [],
-    "escalations": [
-      { "at_step": "s3", "reason": "confidence_below_threshold", "value": 71 }
-    ],
-    "audit_hash": "sha256:9f3a...",
-    "memory_refs": ["incidents/2026-06-20#auth-service-down"]
-  }
-}
-```
-
-These are visible in the Loop Observatory under the **Governance** tab.
-
----
-
-## License
-
-MIT. See [repository LICENSE](../../LICENSE).

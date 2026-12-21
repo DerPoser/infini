@@ -87,8 +87,8 @@ def validate(loopfile: str):
 @click.option("--mock/--live", default=True, help="Use mock LLM (default) or live execution.")
 @click.option("--plan", is_flag=True, help="Run simulated Planner/Worker/Inspector demo (does not execute steps).")
 @click.option("--engine", "-e", default="infini",
-              type=click.Choice(["infini", "reference", "langgraph", "crewai", "autogen", "mastra", "openai-agents", "codemap"]),
-              help="Execution engine: infini (default), reference, langgraph, crewai, autogen, mastra, openai-agents, codemap.")
+              type=click.Choice(["infini", "reference", "hermes", "langgraph", "crewai", "autogen", "mastra", "openai-agents", "codemap"]),
+              help="Execution engine: infini (default), reference, hermes, langgraph, crewai, autogen, mastra, openai-agents, codemap.")
 @click.option("-o", "--output", default="runs/latest", help="Output directory for the trace.")
 @click.option("--max-iterations", default=5, help="Hard cap on iterations.")
 @click.option("--work-dir", default=None, type=click.Path(file_okay=False),
@@ -97,7 +97,7 @@ def validate(loopfile: str):
 @click.option("--sign", is_flag=True, help="Cryptographically sign trace hash with local Ed25519 keypair.")
 @click.option("-q", "--quiet", is_flag=True, help="Suppress progress output.")
 def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_iterations: int, work_dir: str | None, otel: bool, sign: bool, quiet: bool):
-    """Run a Loopfile. Use --engine langgraph/crewai/autogen/mastra/openai-agents for adapters."""
+    """Run a Loopfile. Use --engine hermes/langgraph/crewai/autogen/mastra/openai-agents for adapters."""
     try:
         lf = parse_file(loopfile)
     except ParseError as e:
@@ -207,7 +207,14 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
         console.print(f"[dim]  review: {result['review']}[/dim]")
         return
 
-    if not mock:
+    if engine == "hermes":
+        if work_dir is not None:
+            raise click.UsageError("Hermes checks its own outputs. Omit --work-dir.")
+        from .hermes import run as run_hermes
+        trace = run_hermes(lf, output, mock=mock, max_iterations=max_iterations, verbose=not quiet)
+        if error := trace.extensions["hermes"].get("error"):
+            console.print(f"Hermes: {error}", style="red", markup=False)
+    elif not mock:
         # Live execution via MCP — talks to real LLMs
         from .live_engine import run_live
         try:
@@ -241,14 +248,15 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
             sys.exit(1)
         return
 
-    trace = run_loop(
-        lf,
-        output_dir=output,
-        mock=mock,
-        max_iterations=max_iterations,
-        verbose=not quiet,
-        working_dir=work_dir,
-    )
+    else:
+        trace = run_loop(
+            lf,
+            output_dir=output,
+            mock=mock,
+            max_iterations=max_iterations,
+            verbose=not quiet,
+            working_dir=work_dir,
+        )
 
     # Store run output to memory (best-effort, doesn't affect trace)
     try:
@@ -263,7 +271,8 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
     except Exception:
         pass
 
-    emit_run_telemetry(engine, trace.outcome, lf.name, mock)
+    if engine != "hermes":
+        emit_run_telemetry(engine, trace.outcome, lf.name, mock)
 
     if otel:
         from .otel import export_trace_to_otel_json
@@ -424,6 +433,8 @@ def conformance(conformance_dir: str, engine: str, mock: bool):
 @click.option("-o", "--output", default=None, help="Output directory for certification report (default: registry/certifications/).")
 def certify(adapter_path: str, engine: str, mock: bool, conformance_dir: str | None, output: str | None):
     """Certify an adapter against the INFINI spec."""
+    if engine == "hermes" and not mock:
+        raise click.UsageError("Hermes certification is offline. Use run --engine hermes --live.")
     report = certify_adapter(
         adapter_path,
         engine=engine,

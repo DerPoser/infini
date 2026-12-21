@@ -42,6 +42,13 @@ def run_conformance(
     console.rule(f"[bold]INFINI Conformance Suite — {len(test_dirs)} tests[/bold]")
     console.print(f"[dim]  engine: {engine}  ·  mock: {mock}  ·  deterministic: True[/dim]\n")
 
+    execute = run_loop
+    if engine == "hermes":
+        if not mock:
+            console.print("Hermes conformance is offline. Use run --engine hermes --live for text runs.")
+            return 2
+        from .hermes import run as execute
+
     results = []
     for test_dir in test_dirs:
         loopfile_path = test_dir / "Loopfile.yaml"
@@ -59,7 +66,7 @@ def run_conformance(
         # Run the loop in deterministic mock mode
         run_dir = Path("runs/conformance") / test_name
         try:
-            trace = run_loop(
+            trace = execute(
                 lf,
                 output_dir=run_dir,
                 mock=mock,
