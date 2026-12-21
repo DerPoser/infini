@@ -19,11 +19,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from .adapters import load_adapter_manifest
-from .engine import run as run_loop
-from .parse import ParseError, parse_file
+from .conformance import ConformanceResult, evaluate_case
 
 console = Console()
 
@@ -35,14 +35,6 @@ ALL_CAPABILITIES = [
     "replay", "diff", "memory", "tools_mcp", "dag_parallel",
     "budget", "verification", "trace_export",
 ]
-
-
-@dataclass
-class ConformanceResult:
-    test_name: str
-    status: str  # pass | fail | skip
-    detail: str
-    required_capabilities: list[str]
 
 
 @dataclass
@@ -103,7 +95,7 @@ def _determine_status(supported: list[str], passed: int, total: int) -> str:
 
 def certify(
     adapter_path: str | Path,
-    engine: str = "infini",
+    engine: str | None = None,
     mock: bool = True,
     conformance_dir: str | Path | None = None,
     output_dir: str | Path | None = None,
@@ -120,7 +112,7 @@ def certify(
         report = CertificationReport(
             adapter_name=adapter_path.name,
             version="unknown",
-            engine=engine,
+            engine=engine or "unknown",
             spec_version="unknown",
             supported_capabilities=[],
             conformance_results=[],
@@ -133,6 +125,20 @@ def certify(
 
     adapter_info = manifest.get("adapter", {}) if isinstance(manifest, dict) else {}
     name = adapter_info.get("name", adapter_path.name)
+    # Resolve Dapr from the manifest, not from its directory name. Existing
+    # manifest-only adapters still use the CI reference run by default.
+    runtime = manifest.get("engine", {})
+    engine_type = runtime.get("type") if isinstance(runtime, dict) else None
+    dapr = engine_type == "dapr-agents" or name == "dapr-agents"
+    if dapr and engine_type not in (None, "dapr-agents"):
+        raise ValueError(f"Adapter '{name}' declares incompatible engine '{engine_type}'.")
+    if engine is None:
+        engine = "dapr-agents" if dapr else "infini"
+    if dapr != (engine == "dapr-agents"):
+        raise ValueError(f"Adapter '{name}' cannot be certified with engine '{engine}'.")
+    if dapr and mock:
+        notes.append("Local Dapr Agents run. Costs and model scores are simulated. "
+                     "This does not certify a live deployment.")
     version = adapter_info.get("version", "unknown")
     spec_version = adapter_info.get("spec", "unknown")
     manifest_caps = manifest.get("capabilities", {}) if isinstance(manifest, dict) else {}
@@ -149,78 +155,13 @@ def certify(
         conformance_dir = repo_root / "tests" / "conformance"
 
     conformance_dir = Path(conformance_dir)
-    if conformance_dir.exists():
-        test_dirs = sorted(
-            d for d in conformance_dir.iterdir()
-            if d.is_dir() and (d / "Loopfile.yaml").exists()
-        )
-
-        for test_dir in test_dirs:
-            test_name = test_dir.name
-            loopfile_path = test_dir / "Loopfile.yaml"
-
-            # Determine required capabilities from the test's expected.json
-            expected_path = test_dir / "expected.json"
-            required_caps: list[str] = []
-            if expected_path.exists():
-                try:
-                    expected = json.loads(expected_path.read_text())
-                    required_caps = expected.get("required_capabilities", [])
-                except json.JSONDecodeError:
-                    pass
-
-            # Check if the adapter supports the required capabilities
-            missing_caps = [c for c in required_caps if c not in supported]
-            if missing_caps:
-                conformance_results.append(ConformanceResult(
-                    test_name=test_name,
-                    status="skip",
-                    detail=f"missing capabilities: {', '.join(missing_caps)}",
-                    required_capabilities=required_caps,
-                ))
-                continue
-
-            # Run the loop
-            try:
-                lf = parse_file(loopfile_path)
-                run_dir = Path("runs/certify") / name / test_name
-                trace = run_loop(
-                    lf,
-                    output_dir=run_dir,
-                    mock=mock,
-                    max_iterations=5,
-                    verbose=False,
-                    deterministic=True,
-                )
-
-                if trace.outcome == "verified":
-                    conformance_results.append(ConformanceResult(
-                        test_name=test_name,
-                        status="pass",
-                        detail=f"outcome={trace.outcome}, steps={len(trace.steps)}, iters={trace.iterations}",
-                        required_capabilities=required_caps,
-                    ))
-                else:
-                    conformance_results.append(ConformanceResult(
-                        test_name=test_name,
-                        status="fail",
-                        detail=f"outcome={trace.outcome}",
-                        required_capabilities=required_caps,
-                    ))
-            except ParseError as e:
-                conformance_results.append(ConformanceResult(
-                    test_name=test_name,
-                    status="fail",
-                    detail=f"parse error: {e}",
-                    required_capabilities=required_caps,
-                ))
-            except Exception as e:
-                conformance_results.append(ConformanceResult(
-                    test_name=test_name,
-                    status="fail",
-                    detail=f"run error: {e}",
-                    required_capabilities=required_caps,
-                ))
+    if conformance_dir.is_dir():
+        for test_dir in sorted(conformance_dir.iterdir()):
+            if (test_dir / "Loopfile.yaml").is_file():
+                run_dir = Path("runs/certify") / name / test_dir.name
+                conformance_results.append(evaluate_case(test_dir, run_dir, engine, mock, supported))
+        if not conformance_results:
+            notes.append(f"No conformance tests found in {conformance_dir}")
     else:
         notes.append(f"Conformance directory not found: {conformance_dir}")
 
@@ -318,7 +259,7 @@ def print_report(report: CertificationReport) -> None:
     """Print a human-readable summary of a certification report."""
     console.rule(f"[bold]Certification: {report.adapter_name}[/bold]")
     console.print(f"  [dim]version:[/dim] {report.version}")
-    console.print(f"  [dim]engine:[/dim]   {report.engine}")
+    console.print(f"  [dim]engine:[/dim]   {escape(report.engine)}")
     console.print(f"  [dim]spec:[/dim]     {report.spec_version}")
     console.print(f"  [dim]caps:[/dim]     {', '.join(report.supported_capabilities) or '(none)'}")
     console.print(f"  [dim]compat:[/dim]   {report.compatibility_percentage}%")
@@ -335,7 +276,7 @@ def print_report(report: CertificationReport) -> None:
         table.add_column("Detail", style="dim")
         for r in report.conformance_results:
             status_str = {"pass": "[green]PASS[/green]", "fail": "[red]FAIL[/red]", "skip": "[yellow]SKIP[/yellow]"}.get(r.status, r.status)
-            table.add_row(r.test_name, status_str, r.detail)
+            table.add_row(escape(r.test_name), status_str, escape(r.detail))
         console.print(table)
 
     if report.notes:

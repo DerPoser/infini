@@ -98,6 +98,7 @@ This summary matches [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md):
 
 - **Works (tested):** Loopfile parser and JSON Schema validation (`LOOPFILE-1.0`), reference mock engine with budget caps (`dollars`, `minutes`, `tokens`), `STOP_WHEN` and `stagnation_limit = 2`, JSON `run.json` traces, deterministic replay and step divergence diffing, Ed25519 trace signing (`--sign`) and offline `verify-trace`, experimental OpenTelemetry-style export (`--otel` / `export-otel`), local SQLite task bus (`~/.infini/infini.db`) with atomic `ack_task` claiming (`WHERE status='pending'`), and the stdio MCP client (`cli/tests/test_mcp_runtime.py`).
 - **Hook present:** Pre-action governance seam (`governance.py`); the Birkin integration test is skipped when Birkin is not installed.
+- **[Dapr Agents](adapters/dapr-agents/):** check a local tool registry before execution, compare order and delivery CSVs with registered Python tools, or run the offline suite with the optional `dapr-agents` extra.
 - **Mock only or simulated:** `--plan` runs a sequential simulated Planner/Worker/Inspector demo (`outcome: "simulated"`) and does not execute steps through a live runtime. LangGraph, Hermes, OpenClaw, and Local adapters are mock-only.
 - **Not built:** Live execution for CrewAI, AutoGen, or Mastra (CLI fails closed), distributed multi-node scheduling, and packaged UI startup from `pip install infini-cli` (`observatory-ui/` is a separate Next.js app).
 

@@ -17,6 +17,7 @@ This document catalogs the current implementation status, test coverage, and unb
 | **MCP Stdio Client** | **Works (tested)** | In-process & subprocess MCP stdio client with namespaced tools | `mcp_client.py`, `mcp_runtime.py`, `test_mcp_runtime.py` |
 | **Pre-Action Governance Hook** | **Works (hook present)** | Hook present; integration test skipped when Birkin isn't installed | `governance.py`, `test_birkin_integration.py` |
 | **3-Agent Orchestrator (`--plan`)** | **Simulated** | Sequential in-process demo returning template step strings and simulated verdict (`outcome: "simulated"`) | `orchestrator.py` |
+| **Dapr Agents** | **Local tools and offline CLI** | Exact registry preflight and local AgentTool execution in Python. CLI uses isolated receipt tools. No sidecar or durable workflows. | `adapters/dapr-agents/`, `test_dapr_adapter.py`, `test_dapr_dispatch.py`, `test_dapr_example.py` |
 | **LangGraph Adapter** | **Mock only** | Loopfile to StateGraph translation & mock trace simulation | `adapters/langgraph/`, `test_langgraph_adapter.py` |
 | **Hermes / OpenClaw / Local** | **Mock only** | Manifest compatibility and simulated trace generation | `adapters/`, `test_certify.py` |
 | **CrewAI / AutoGen / Mastra / Live Multi-Agent** | **Not built** | Manifest stubs or unimplemented live runtime execution; CLI fails closed | `adapters/` |
