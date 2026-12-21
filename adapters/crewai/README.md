@@ -67,3 +67,27 @@ Based on the [adapter SDK](../../sdk/) and the existing INFINI CrewAI
 scaffold. The engine selection issue was reported by @Gingi892 in
 [#17](https://github.com/NickAltstein/infini/issues/17). Developed with
 OpenAI Codex for DerPoser under the [MIT license](../../LICENSE).
+
+## Check the impact of a Loopfile change in CI
+
+Run the baseline and candidate through the same offline CrewAI installation.
+On CI runners with a read-only home, set `HOME` to a writable job directory.
+For example, permit an edit to the error check and its downstream review.
+An unexpected change to the independent latency check will fail the job.
+
+```bash
+examples=adapters/crewai/examples
+base="$examples/release-review-loop.yaml"
+candidate=$(mktemp)
+trap 'rm -f "$candidate"' EXIT
+sed 's/check_error_rate/check_http_errors/' "$base" > "$candidate"
+python "$examples/impact.py" "$base" "$candidate" --allow errors --allow review
+```
+
+Replace the two paths with your own revisions. The command prints one JSON
+object listing added, removed, changed and unchanged task IDs. It compares
+actual prompt receipts, assigned agents and dependencies across iterations.
+It does not compare generated content or every YAML field. Exit 0 means all
+observed changes were allowed, 1 means an unexpected change, and 2 means the
+comparison could not finish (including a budget stop). Omit all `--allow`
+flags to require unchanged task inputs. Temporary traces are discarded.
