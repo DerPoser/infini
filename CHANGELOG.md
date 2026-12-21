@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [1.2.0] — Unreleased
 
 ### Added
-- Optional Dapr Agents registry checks and local tool execution, including a CSV receiving check.
+- Optional Dapr Agents registry checks and local tool execution, including receiving, translation and latency checks. Offline replay restores earlier receipts. Semantic comparison, local lessons and independent text verification are available in Python.
 
 ### Fixed
 - Offline conformance and certification verify the requested engine and compare the same fixture expectations.

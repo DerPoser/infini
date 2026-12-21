@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from rich.console import Console
 
@@ -49,7 +50,22 @@ def replay(
     trace_path = run_dir / "run.json" if (run_dir / "run.json").exists() else run_dir
     original = load_trace(trace_path)
     if original.get("engine", {}).get("type") == "dapr-agents":
-        raise ValueError("Dapr Agents replay is unsupported. Run the original Loopfile with --engine dapr-agents --mock.")
+        from .dapr_adapter import DaprAgentsAdapter
+
+        if freeze_model_calls or not original.get("extensions", {}).get("dapr-agents", {}).get("mock"):
+            raise ValueError("Dapr Agents replay is unsupported for frozen, legacy or non-mock runs.")
+        target = Path(output_dir) if output_dir is not None else Path("runs") / f"replay-{uuid4().hex}"
+        try:
+            trace = DaprAgentsAdapter().replay(
+                trace_path.parent, from_step, mutations, output_dir=target,
+            )
+        except (OSError, RuntimeError, KeyError, TypeError) as exc:
+            raise ValueError(f"Dapr Agents replay failed: {exc}") from exc
+        if verbose:
+            console.print(f"Dapr Agents replay from {trace.replay_from_step}: {trace.outcome}", target / "run.json")
+        if trace.outcome != "verified":
+            raise ValueError(f"Dapr Agents replay ended with {trace.outcome}")
+        return trace.to_dict()
 
     if from_step is None:
         from_step = original["steps"][0]["id"] if original.get("steps") else "s1"

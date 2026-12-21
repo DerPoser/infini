@@ -260,3 +260,16 @@ def test_overlapping_calls_cannot_mix_outputs(single, registry, tmp_path):
     adapter = DaprAgentsAdapter(registry(read_orders=read_orders))
     assert adapter.run(single, output_dir=tmp_path, mock=False).outcome == "verified"
     assert adapter.run(single, output_dir=tmp_path).outcome == "verified"
+
+
+def test_adapter_diff_and_independent_text_checks():
+    from copy import deepcopy
+
+    adapter = DaprAgentsAdapter()
+    path = Path(__file__).resolve().parents[2] / "tests/conformance/simple-loop/Loopfile.yaml"
+    first = adapter.parse(path.read_text())
+    changed = deepcopy(first)
+    changed.verify.syntactic = ["greeting.txt:contains:hello"]
+    assert adapter.diff(first, changed).classification == "breaking"
+    assert adapter.verify_artifacts(changed, {"greeting.txt": "hello"}, {"judge:correctness>=80": 90}).all_passed
+    assert not adapter.verify_artifacts(changed, {"greeting.txt": "bye"}, {"judge:correctness>=80": 90}).all_passed

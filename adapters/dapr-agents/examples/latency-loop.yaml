@@ -1,0 +1,25 @@
+LOOPFILE: "1.0"
+name: latency
+version: 1.0.0
+OBJECTIVE: Compare measured request latency at the 95th percentile with a release limit.
+AGENTS:
+  - {name: analyst, role: builder, model_tier: local}
+  - {name: reviewer, role: verifier, model_tier: local}
+STEPS:
+  - id: samples
+    name: Compute nearest rank p95 in milliseconds
+    action: latency_percentile
+    uses: analyst
+    produces: [p95.json]
+  - id: report
+    name: Compare p95 with the configured limit
+    action: check_limit
+    uses: reviewer
+    depends_on: [samples]
+    produces: [report.json]
+VERIFY:
+  syntactic: ["p95.json:valid_json", "report.json:valid_json"]
+  semantic: []
+  confidence_threshold: 100
+BUDGET: {dollars: 1, minutes: 5}
+STOP_WHEN: [all_verify_passed, "iterations>=1"]

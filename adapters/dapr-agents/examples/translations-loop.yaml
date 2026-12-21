@@ -1,0 +1,30 @@
+LOOPFILE: "1.0"
+name: translations
+version: 1.0.0
+OBJECTIVE: Check a translated UI catalog against its source before release.
+AGENTS:
+  - {name: editor, role: builder, model_tier: local}
+  - {name: reviewer, role: verifier, model_tier: local}
+STEPS:
+  - id: source
+    name: List required message keys
+    action: source_keys
+    uses: editor
+    produces: [keys.json]
+  - id: target
+    name: Check translated strings
+    action: translated_strings
+    uses: editor
+    produces: [messages.json]
+  - id: report
+    name: List missing, extra and blank messages
+    action: compare_keys
+    uses: reviewer
+    depends_on: [source, target]
+    produces: [report.json]
+VERIFY:
+  syntactic: ["keys.json:valid_json", "messages.json:valid_json", "report.json:valid_json"]
+  semantic: []
+  confidence_threshold: 100
+BUDGET: {dollars: 1, minutes: 5}
+STOP_WHEN: [all_verify_passed, "iterations>=1"]
