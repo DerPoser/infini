@@ -149,3 +149,33 @@ def test_reference_aliases_are_still_supported(case, engine_name):
     assert result.exit_code == 0, result.output
     trace = json.loads(Path("runs/conformance/simple/run.json").read_text())
     assert trace["engine"]["type"] == "infini-reference"
+
+
+def test_named_variant_uses_manifest_runtime(case, crew):
+    adapter = Path("variant")
+    adapter.mkdir()
+    (adapter / "adapter.yaml").write_text(
+        "adapter: {name: local-crew}\nengine: {type: crewai}\n"
+        "capabilities: {parse_loopfile: true, run_loop: true}\n"
+    )
+    cmd = ["certify", str(adapter), *CERTIFY[2:]]
+    result = CliRunner().invoke(cli, cmd)
+    assert result.exit_code == 0, result.output
+    report = json.loads(Path("reports/local-crew.json").read_text())
+    assert report["engine"] == "crewai"
+    assert CliRunner().invoke(cli, [*cmd, "--engine", "reference"]).exit_code != 0
+    assert crew[1] == ["simple-loop"]
+
+
+def test_conflicting_crewai_manifest_fails_before_execution(case, crew):
+    adapter = Path("conflicting")
+    adapter.mkdir()
+    (adapter / "adapter.yaml").write_text(
+        "adapter: {name: crewai}\nengine: {type: reference}\n"
+        "capabilities: {parse_loopfile: true}\n"
+    )
+    result = CliRunner().invoke(cli, ["certify", str(adapter), *CERTIFY[2:]])
+    assert result.exit_code != 0
+    assert "incompatible engine" in result.output
+    assert not crew[1]
+    assert not Path("reports/crewai.json").exists()

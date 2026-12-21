@@ -125,11 +125,16 @@ def certify(
 
     adapter_info = manifest.get("adapter", {}) if isinstance(manifest, dict) else {}
     name = adapter_info.get("name", adapter_path.name)
-    # CrewAI must be certified against its own runtime, including when
-    # --engine is omitted. Preserve the reference checks used by legacy CI.
+    # Custom adapter names can share the CrewAI runtime. Keep legacy
+    # manifest-only adapters on the reference runner by default.
+    runtime = manifest.get("engine", {})
+    engine_type = runtime.get("type") if isinstance(runtime, dict) else None
+    crewai = engine_type == "crewai" or name == "crewai"
+    if crewai and engine_type not in (None, "crewai"):
+        raise ValueError(f"Adapter '{name}' declares incompatible engine '{engine_type}'.")
     if engine is None:
-        engine = "crewai" if name == "crewai" else "infini"
-    if (name == "crewai") != (engine == "crewai"):
+        engine = "crewai" if crewai else "infini"
+    if crewai != (engine == "crewai"):
         raise ValueError(f"Adapter '{name}' cannot be certified with engine '{engine}'.")
     if engine == "crewai" and mock:
         notes.append("Offline CrewAI run. Costs, content checks and model scores are simulated. "
