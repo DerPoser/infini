@@ -125,17 +125,21 @@ def certify(
 
     adapter_info = manifest.get("adapter", {}) if isinstance(manifest, dict) else {}
     name = adapter_info.get("name", adapter_path.name)
-    # Custom adapter names can share the CrewAI runtime. Keep legacy
-    # manifest-only adapters on the reference runner by default.
+    # Runtime aliases inherit the declared engine. Legacy manifest-only
+    # adapters retain the reference checks used by CI.
+    native = ("crewai", "dapr-agents")
     runtime = manifest.get("engine", {})
     engine_type = runtime.get("type") if isinstance(runtime, dict) else None
-    crewai = engine_type == "crewai" or name == "crewai"
-    if crewai and engine_type not in (None, "crewai"):
+    if name in native and engine_type not in (None, name):
         raise ValueError(f"Adapter '{name}' declares incompatible engine '{engine_type}'.")
+    selected = engine_type if engine_type in native else name
     if engine is None:
-        engine = "crewai" if crewai else "infini"
-    if crewai != (engine == "crewai"):
+        engine = selected if selected in native else "infini"
+    if (selected in native or engine in native) and selected != engine:
         raise ValueError(f"Adapter '{name}' cannot be certified with engine '{engine}'.")
+    if engine == "dapr-agents" and mock:
+        notes.append("Local Dapr Agents run. Costs and model scores are simulated. "
+                     "This does not certify a live deployment.")
     if engine == "crewai" and mock:
         notes.append("Offline CrewAI run. Costs, content checks and model scores are simulated. "
                      "Artifact names are checked against completed tasks.")

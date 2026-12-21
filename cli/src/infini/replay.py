@@ -50,6 +50,8 @@ def replay(
     original = load_trace(trace_path)
     if original.get("engine", {}).get("type") == "crewai":
         raise ValueError("CrewAI replay is unsupported. Run the original Loopfile with --engine crewai --mock.")
+    if original.get("engine", {}).get("type") == "dapr-agents":
+        raise ValueError("Dapr Agents replay is unsupported. Run the original Loopfile with --engine dapr-agents --mock.")
 
     if from_step is None:
         from_step = original["steps"][0]["id"] if original.get("steps") else "s1"

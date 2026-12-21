@@ -8,9 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [1.2.0] — Unreleased
 
+### Added
+- The optional [CrewAI adapter](adapters/crewai/) executes native crews with a deterministic local model, explicit dependency context, budget stops and portable traces. The CI example checks for unexpected changes to task inputs.
+- The optional [Dapr Agents adapter](adapters/dapr-agents/) checks local tool bindings before execution. Its receiving example distinguishes mismatched quantities from workflow failures.
+
 ### Fixed
 - `conformance` and `certify` now run the selected offline engine, reject unsupported engines and compare the same expected trace fields. Empty suites no longer succeed.
-- The optional [CrewAI adapter](adapters/crewai/) executes native crews with a deterministic local model, explicit dependency context, budget stops and portable traces.
 
 ### Changed
 - **Version numbering:** `infini-cli` 1.1.0 was published to PyPI in August, and the repository was later relabeled 0.2.0. The next release is 1.2.0 so that it sorts above the published 1.1.0. It includes the changes listed under 0.2.0 below.

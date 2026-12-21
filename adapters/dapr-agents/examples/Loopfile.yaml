@@ -1,0 +1,30 @@
+LOOPFILE: "1.0"
+name: receiving-check
+version: 1.0.0
+OBJECTIVE: Compare ordered and received units by SKU, including split deliveries.
+AGENTS:
+  - {name: intake, role: builder, model_tier: local}
+  - {name: checker, role: verifier, model_tier: local}
+STEPS:
+  - id: orders
+    name: Sum order lines
+    action: read_orders
+    uses: intake
+    produces: [orders.json]
+  - id: deliveries
+    name: Sum delivery lines
+    action: read_deliveries
+    uses: intake
+    produces: [deliveries.json]
+  - id: reconcile
+    name: Report differences by SKU
+    action: compare_totals
+    uses: checker
+    depends_on: [orders, deliveries]
+    produces: [report.json]
+VERIFY:
+  syntactic: ["orders.json:valid_json", "deliveries.json:valid_json", "report.json:valid_json"]
+  semantic: []
+  confidence_threshold: 100
+BUDGET: {dollars: 1, minutes: 10}
+STOP_WHEN: [all_verify_passed, "iterations>=1"]

@@ -87,8 +87,8 @@ def validate(loopfile: str):
 @click.option("--mock/--live", default=True, help="Use mock LLM (default) or live execution.")
 @click.option("--plan", is_flag=True, help="Run simulated Planner/Worker/Inspector demo (does not execute steps).")
 @click.option("--engine", "-e", default="infini",
-              type=click.Choice(["infini", "reference", "langgraph", "crewai", "autogen", "mastra", "openai-agents", "codemap"]),
-              help="Execution engine: infini (default), reference, langgraph, crewai, autogen, mastra, openai-agents, codemap.")
+              type=click.Choice(["infini", "reference", "langgraph", "crewai", "autogen", "mastra", "openai-agents", "dapr-agents", "codemap"]),
+              help="Execution engine: infini (default), reference, langgraph, crewai, autogen, mastra, openai-agents, dapr-agents, codemap.")
 @click.option("-o", "--output", default="runs/latest", help="Output directory for the trace.")
 @click.option("--max-iterations", default=5, help="Hard cap on iterations.")
 @click.option("--work-dir", default=None, type=click.Path(file_okay=False),
@@ -97,7 +97,7 @@ def validate(loopfile: str):
 @click.option("--sign", is_flag=True, help="Cryptographically sign trace hash with local Ed25519 keypair.")
 @click.option("-q", "--quiet", is_flag=True, help="Suppress progress output.")
 def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_iterations: int, work_dir: str | None, otel: bool, sign: bool, quiet: bool):
-    """Run a Loopfile. Use --engine langgraph/crewai/autogen/mastra/openai-agents for adapters."""
+    """Run a Loopfile. Use --engine langgraph/crewai/autogen/mastra/openai-agents/dapr-agents for adapters."""
     try:
         lf = parse_file(loopfile)
     except ParseError as e:
@@ -114,6 +114,9 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
     # ── Engine routing ──
     if engine == "crewai" and plan:
         raise click.UsageError("--plan cannot be used with the CrewAI engine.")
+
+    if engine == "dapr-agents" and plan:
+        raise click.UsageError("--plan cannot be used with the Dapr Agents engine.")
 
     if engine in ("autogen", "mastra", "openai-agents"):
         console.print(f"[red]✗ Engine '{engine}' is not implemented.[/red]")
@@ -260,7 +263,7 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
     except Exception:
         pass
 
-    if engine != "crewai":  # CrewAI offline mode never sends telemetry.
+    if engine not in ("crewai", "dapr-agents"):
         emit_run_telemetry(engine, trace.outcome, lf.name, mock)
 
     if otel:
@@ -278,7 +281,7 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
         console.print(f"[dim]  signed: ed25519:{pub_hex[:16]}... (trace hash: {updated_data['provenance']['canonical_hash'][:23]}...)[/dim]")
 
     if trace.outcome == "verified":
-        status = "offline simulation verified" if engine == "crewai" else "shipped"
+        status = "offline simulation verified" if engine in ("crewai", "dapr-agents") else "shipped"
         console.print(f"\n[green]✓ {status}.[/green] trace: {Path(output) / 'run.json'}")
     elif trace.outcome == "budget_exceeded":
         console.print(f"\n[red]✗ budget exceeded.[/red] trace: {Path(output) / 'run.json'}")
@@ -420,7 +423,7 @@ def conformance(conformance_dir: str, engine: str, mock: bool):
 
 @cli.command()
 @click.argument("adapter_path", type=click.Path(exists=True))
-@click.option("--engine", default=None, help="Defaults to crewai for CrewAI, infini otherwise.")
+@click.option("--engine", default=None, help="Defaults to the matching engine for CrewAI and Dapr Agents, infini otherwise.")
 @click.option("--mock/--live", default=True, help="Use mock mode (default).")
 @click.option("--conformance-dir", default=None, help="Conformance test directory (default: tests/conformance/).")
 @click.option("-o", "--output", default=None, help="Output directory for certification report (default: registry/certifications/).")

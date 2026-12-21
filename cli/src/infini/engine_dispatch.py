@@ -39,8 +39,18 @@ def run_engine(
             verbose=verbose,
         )
         expected_type = engine
+    elif engine == "dapr-agents":
+        if working_dir is not None:
+            raise RuntimeError("Dapr Agents offline runs do not support --work-dir.")
+        from .dapr_adapter import DaprAgentsAdapter
+
+        trace = DaprAgentsAdapter().run(
+            loopfile, mock=True, output_dir=output_dir, max_iterations=max_iterations,
+            verbose=verbose,
+        )
+        expected_type = engine
     else:
-        raise RuntimeError(f"Unsupported engine '{engine}'. Choose infini, reference or crewai.")
+        raise RuntimeError(f"Unsupported engine '{engine}'. Choose infini, reference, dapr-agents or crewai.")
 
     actual_type = trace.engine.get("type")
     if actual_type != expected_type:
