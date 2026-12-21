@@ -55,9 +55,18 @@ def main(argv=None) -> int:
     parser.add_argument("--output", type=Path, default=Path("runs/receiving"))
     args = parser.parse_args(argv)
 
-    from dapr_agents.tool import AgentTool
-    from dapr_agents.tool.executor import AgentToolExecutor
-    from infini.dapr_adapter import DaprAgentsAdapter
+    try:
+        from dapr_agents.tool import AgentTool
+        from dapr_agents.tool.executor import AgentToolExecutor
+        from infini.dapr_adapter import DaprAgentsAdapter
+        from infini.parse import ParseError
+    except ImportError as exc:
+        print(
+            f"Receiving check failed: {exc}. "
+            "From the repository root, run python -m pip install -e '.[dapr-agents]'.",
+            file=sys.stderr,
+        )
+        return 2
 
     def read_orders(inputs: dict) -> dict:
         """Read the selected order file."""
@@ -69,22 +78,25 @@ def main(argv=None) -> int:
             "deliveries.json": json.dumps(totals(args.deliveries, allow_empty=True))
         }
 
-    tasks = (read_orders, read_deliveries, compare_totals)
-    executor = AgentToolExecutor(tools=[AgentTool.from_func(f) for f in tasks])
-    adapter = DaprAgentsAdapter(executor)
-    loop = adapter.parse(
-        Path(__file__).with_name("Loopfile.yaml").read_text(encoding="utf-8")
-    )
     try:
+        tasks = (read_orders, read_deliveries, compare_totals)
+        executor = AgentToolExecutor(tools=[AgentTool.from_func(f) for f in tasks])
+        adapter = DaprAgentsAdapter(executor)
+        loop = adapter.parse(
+            Path(__file__).with_name("Loopfile.yaml").read_text(encoding="utf-8")
+        )
         trace = adapter.run(loop, mock=False, output_dir=args.output, verbose=False)
         if trace.outcome != "verified":
             raise RuntimeError(f"Workflow ended with {trace.outcome}")
-    except (OSError, RuntimeError, ValueError, csv.Error) as exc:
+        report = adapter.outputs.get("reconcile", {}).get("report.json")
+        if not report:
+            raise RuntimeError("The reconcile step did not produce report.json")
+        differences = json.loads(report)["differences"]
+    except (OSError, ParseError, RuntimeError, ValueError, csv.Error) as exc:
         print(f"Receiving check failed: {exc}", file=sys.stderr)
         return 2
-    report = adapter.outputs["reconcile"]["report.json"]
     print(report)
-    return 1 if json.loads(report)["differences"] else 0
+    return 1 if differences else 0
 
 
 if __name__ == "__main__":

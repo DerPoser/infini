@@ -22,7 +22,12 @@ A SKU on just one side has zero units on the other.
 | --- | --- |
 | 0 | All SKUs match |
 | 1 | At least one difference, as in the sample |
-| 2 | Invalid input or workflow failure |
+| 2 | Invalid input, missing dependencies or workflow failure |
+
+Use the exit code before reading stdout. Codes 0 and 1 return a single JSON
+report. Code 2 leaves stdout empty and sends diagnostics to stderr. Do not
+treat a setup failure as a stock discrepancy. A failure before execution
+does not create a trace, so use a fresh output directory for each check.
 
 The script registers three local Python tools. It reads both CSVs and compares
 the in-memory JSON returned by the two readers. The trace goes to
