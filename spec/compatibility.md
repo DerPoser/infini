@@ -17,7 +17,7 @@ Legend: ✅ supported · 🚧 in progress · ❌ not supported · — not declar
 | agent-pay | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 | codemap | 0.1.0 | execution | ✅ | ✅ | ✅ | ✅ | 🚧 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — |
 | codex | 0.1.0 | community | 🚧 | 🚧 | 🚧 | 🚧 | 🚧 | 🚧 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — |
-| crewai | 0.2.0 | execution | ✅ | ✅ | ✅ | ✅ | 🚧 | 🚧 | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ | — | — |
+| crewai | 0.2.0 | execution | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 | 🚧 | ✅ | ✅ | ✅ | 91.7% | certified |
 | goose | 0.1.0 | community | 🚧 | 🚧 | 🚧 | 🚧 | 🚧 | 🚧 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — |
 | hermes | 1.0.0 | governance | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 70.8% | certified |
 | langgraph | 0.1.0 | execution | ✅ | ✅ | ✅ | ✅ | 🚧 | 🚧 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — |
@@ -27,6 +27,7 @@ Legend: ✅ supported · 🚧 in progress · ❌ not supported · — not declar
 
 ## Certification reports
 
+- [`crewai`](../registry/certifications/crewai.json) — certified (91.7%)
 - [`hermes`](../registry/certifications/hermes.json) — certified (70.8%)
 - [`openclaw`](../registry/certifications/openclaw.json) — certified (66.7%)
 

@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 - `conformance` and `certify` now run the selected offline engine, reject unsupported engines and compare the same expected trace fields. Empty suites no longer succeed.
-- The optional [CrewAI adapter](adapters/crewai/) executes native crews with a deterministic local model, explicit dependency context, budget stops and portable traces.
+- The optional [CrewAI adapter](adapters/crewai/) executes native crews with a deterministic local model, explicit dependency context, budget stops and portable traces. It supports checkpoint replay, semantic comparison, opt-in lessons and independent text verification.
 
 ### Changed
 - **Version numbering:** `infini-cli` 1.1.0 was published to PyPI in August, and the repository was later relabeled 0.2.0. The next release is 1.2.0 so that it sorts above the published 1.1.0. It includes the changes listed under 0.2.0 below.
