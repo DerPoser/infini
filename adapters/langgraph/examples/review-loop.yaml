@@ -1,0 +1,21 @@
+LOOPFILE: "1.0"
+name: offline-review
+version: 1.0.0
+OBJECTIVE: "Prepare a draft and record its review."
+AGENTS:
+  - {name: writer, role: builder, model_tier: sonnet}
+  - {name: reviewer, role: verifier, model_tier: haiku}
+STEPS:
+  - {id: draft, name: Draft, uses: writer, action: write, produces: [draft.md]}
+  - id: review
+    name: Review
+    action: review
+    uses: reviewer
+    depends_on: [draft]
+    produces: [review.json]
+VERIFY:
+  syntactic: ["draft.md:exists", "review.json:exists"]
+  semantic: ["judge:clarity>=80"]
+  confidence_threshold: 80
+BUDGET: {dollars: 2, minutes: 6, tokens: 10000}
+STOP_WHEN: [all_verify_passed]

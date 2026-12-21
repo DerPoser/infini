@@ -3,13 +3,13 @@
 
 adapter:
   name: langgraph
-  version: 0.1.0
+  version: 0.2.0
   spec: LOOPFILE-1.0
   type: execution
   description: >
     LangGraph adapter — runs INFINI Loopfiles as LangGraph StateGraphs.
-    Mock mode works today (deterministic, no API key). Live mode
-    requires langgraph installed.
+    Step replay and frozen replay are available for offline mock runs.
+    Live checkpoint replay is not supported.
 
 engine:
   type: langgraph
@@ -21,10 +21,10 @@ capabilities:
   run_loop: true
   verify: true
   inspect_trace: true
-  replay: false
+  replay: true
   diff: false
 
 install:
-  pip: infini-cli[langgraph]
+  pip: infini-cli
 
 repo: https://github.com/NickAltstein/infini/tree/main/adapters/langgraph

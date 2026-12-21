@@ -123,18 +123,16 @@ def run(loopfile: str, mock: bool, plan: bool, engine: str, output: str, max_ite
         sys.exit(1)
 
     if engine == "langgraph":
-        import sys as _sys
-        from pathlib import Path as _Path
-        # Add adapters/langgraph to path
-        _repo_root = _Path(__file__).parent.parent.parent.parent
-        _sys.path.insert(0, str(_repo_root / "adapters" / "langgraph"))
-        from langgraph_adapter import LangGraphAdapter
+        from .langgraph_adapter import LangGraphAdapter
 
         adapter = LangGraphAdapter()
-        trace = adapter.run(
-            lf, mock=mock, output_dir=output,
-            max_iterations=max_iterations, verbose=not quiet,
-        )
+        try:
+            trace = adapter.run(
+                lf, mock=mock, output_dir=output,
+                max_iterations=max_iterations, verbose=not quiet,
+            )
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
 
         # Store to memory
         try:
@@ -307,7 +305,12 @@ def inspect(run_dir: str, web: bool):
 @click.option("-o", "--output", default=None, help="Output directory for the replay trace.")
 def replay(run_dir: str, step: str | None, freeze_model_calls: bool, output: str | None):
     """Replay a run from a specific step."""
-    replay_trace(run_dir, from_step=step, freeze_model_calls=freeze_model_calls, output_dir=output)
+    try:
+        result = replay_trace(run_dir, from_step=step, freeze_model_calls=freeze_model_calls, output_dir=output)
+    except (OSError, TypeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    if result and result.engine.get("type") == "langgraph" and result.outcome != "verified":
+        raise click.exceptions.Exit(1)
 
 
 @cli.command()

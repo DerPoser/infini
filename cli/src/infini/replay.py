@@ -14,6 +14,7 @@ from rich.console import Console
 
 from .mock import mock_execute
 from .trace import (
+    Trace,
     add_step,
     finalize_trace,
     load_trace,
@@ -31,23 +32,32 @@ def replay(
     output_dir: str | Path | None = None,
     freeze_model_calls: bool = False,
     verbose: bool = True,
-) -> dict:
+) -> Trace | dict:
     """Replay a run from a specific step.
 
     Args:
         run_dir: Path to the original run directory (containing run.json).
         from_step: Step ID to replay from. If None, replays the whole run.
         mutations: Optional dict of input mutations.
-        output_dir: Where to save the replay trace. Defaults to runs/replay-<timestamp>/.
+        output_dir: Where to save the replay trace. Defaults to runs/replay-<step>/.
         freeze_model_calls: If True, reuse the original model responses (bit-exact).
         verbose: Print progress to console.
 
     Returns:
-        The replay trace as a dict.
+        The replay trace, or an empty dict if a reference step was not found.
     """
     run_dir = Path(run_dir)
     trace_path = run_dir / "run.json" if (run_dir / "run.json").exists() else run_dir
     original = load_trace(trace_path)
+
+    if not isinstance(original, dict) or not isinstance(original.get("engine", {}), dict):
+        raise TypeError("Invalid trace or engine metadata")
+    if original.get("engine", {}).get("type") == "langgraph":
+        from .langgraph_adapter import LangGraphAdapter
+
+        return LangGraphAdapter().replay_trace(
+            trace_path, original, from_step, mutations, output_dir, freeze_model_calls, verbose,
+        )
 
     if from_step is None:
         from_step = original["steps"][0]["id"] if original.get("steps") else "s1"
