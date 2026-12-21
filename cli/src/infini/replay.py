@@ -49,26 +49,27 @@ def replay(
     run_dir = Path(run_dir)
     trace_path = run_dir / "run.json" if (run_dir / "run.json").exists() else run_dir
     original = load_trace(trace_path)
-    if original.get("engine", {}).get("type") == "crewai":
-        from .crewai_adapter import CrewAIAdapter
+    engine = original.get("engine", {}).get("type")
+    if engine in ("crewai", "dapr-agents"):
+        if engine == "crewai":
+            from .crewai_adapter import CrewAIAdapter
+            label, adapter = "CrewAI", CrewAIAdapter()
+        else:
+            from .dapr_adapter import DaprAgentsAdapter
+            label, adapter = "Dapr Agents", DaprAgentsAdapter()
 
-        if freeze_model_calls or not original.get("extensions", {}).get("crewai", {}).get("mock"):
-            raise ValueError("CrewAI replay is unsupported for frozen, legacy or non-mock runs.")
+        if freeze_model_calls or not original.get("extensions", {}).get(engine, {}).get("mock"):
+            raise ValueError(f"{label} replay is unsupported for frozen, legacy or non-mock runs.")
         target = Path(output_dir) if output_dir is not None else Path("runs") / f"replay-{uuid4().hex}"
         try:
-            trace = CrewAIAdapter().replay(
-                trace_path.parent, from_step, mutations, output_dir=target,
-            )
+            trace = adapter.replay(trace_path.parent, from_step, mutations, output_dir=target)
         except (OSError, RuntimeError, KeyError, TypeError) as exc:
-            raise ValueError(f"CrewAI replay failed: {exc}") from exc
+            raise ValueError(f"{label} replay failed: {exc}") from exc
         if verbose:
-            console.print(f"CrewAI replay from {trace.replay_from_step}: {trace.outcome}", target / "run.json")
+            console.print(f"{label} replay from {trace.replay_from_step}: {trace.outcome}", target / "run.json")
         if trace.outcome != "verified":
-            raise ValueError(f"CrewAI replay ended with {trace.outcome}")
+            raise ValueError(f"{label} replay ended with {trace.outcome}")
         return trace.to_dict()
-
-    if original.get("engine", {}).get("type") == "dapr-agents":
-        raise ValueError("Dapr Agents replay is unsupported. Run the original Loopfile with --engine dapr-agents --mock.")
 
     if from_step is None:
         from_step = original["steps"][0]["id"] if original.get("steps") else "s1"

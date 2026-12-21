@@ -209,3 +209,17 @@ def test_installed_extra_runs_the_actual_suite(case):
         assert {p.parent.name for p in traces} == expected
         for trace in traces:
             assert json.loads(trace.read_text())["engine"]["type"] == "dapr-agents"
+
+
+def test_cli_replays_only_the_dapr_suffix(case):
+    pytest.importorskip("dapr_agents")
+    runner = CliRunner()
+    example = ROOT / "adapters/dapr-agents/examples/Loopfile.yaml"
+    result = runner.invoke(cli, ["run", str(example), "--engine", "dapr-agents", "--mock"])
+    assert result.exit_code == 0, (result.exception, result.output)
+    result = runner.invoke(cli, ["replay", "runs/latest", "--step", "reconcile", "-o", "redo"])
+    assert result.exit_code == 0, (result.exception, result.output)
+    replayed = json.loads(Path("redo/run.json").read_text())
+    assert replayed["engine"]["type"] == "dapr-agents"
+    assert [s["id"] for s in replayed["steps"]] == ["reconcile"]
+    assert replayed["outcome"] == "verified"

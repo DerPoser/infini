@@ -6,16 +6,22 @@ import asyncio
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from importlib.metadata import version
+from math import isfinite
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from uuid import uuid4
 
 import yaml
 
+from .adapter_diff import diff
+from .adapter_memory import AdapterMemory
+from .adapter_verification import verify_artifacts
 from .mock import mock_execute, mock_verify
-from .parse import Loopfile, Step, parse, to_dict
+from .parse import Loopfile, ParseError, Step, parse, to_dict
 from .trace import (
     CheckResult,
     StepTrace,
@@ -60,12 +66,35 @@ def _ordered(loop: Loopfile) -> list[Step]:
         raise ValueError(f"Dependency cycle: {exc.args[1]}") from exc
 
 
-def _receipt(step: Step):
+def _offline_plan(loop: Loopfile) -> dict:
+    """Keep the effective offline DAG, never tool configs, storage paths or wallet details."""
+    plan = to_dict(loop)
+    for key in ("description", "TOOLS", "ENGINE", "STATE", "LESSONS"):
+        del plan[key]
+    caps = plan["BUDGET"]
+    plan["BUDGET"] = {k: caps[k] for k in ("minutes", "tokens", "dollars") if caps[k] is not None}
+    for step in plan["STEPS"]:
+        if step["retry"] is None:
+            del step["retry"]
+    return plan
+
+
+@dataclass(frozen=True)
+class _Resume:
+    source: str
+    step: str
+    prefix: dict
+    context: list[str]
+    original_hash: str | None
+
+
+def _receipt(step: Step, context: list[str]):
     """Build an isolated offline tool. Its output depends on its actual inputs."""
 
     def simulate(inputs: dict) -> dict:
         """Return JSON receipts for this step's declared artifacts."""
-        payload = json.dumps([step.id, step.uses, step.action, inputs], sort_keys=True)
+        fields = [step.id, step.name, step.uses, step.action, context, inputs]
+        payload = json.dumps(fields, sort_keys=True)
         digest = hashlib.sha256(payload.encode()).hexdigest()
         return {key: json.dumps({"artifact": key, "input_sha256": digest}) for key in step.produces}
 
@@ -134,6 +163,8 @@ class DaprAgentsAdapter:
     spec = "LOOPFILE-1.0"
     min_engine_version = "1.3.0"
     parse = staticmethod(parse)
+    diff = staticmethod(diff)
+    verify_artifacts = staticmethod(verify_artifacts)
 
     def __init__(self, executor=None):
         self.executor = executor
@@ -196,6 +227,60 @@ class DaprAgentsAdapter:
         """Synchronous entry point. In an event loop use await adapter.arun(...)."""
         return asyncio.run(self.arun(loopfile, **kwargs))
 
+    def replay(self, run_dir, from_step=None, mutations=None, *, output_dir=None) -> Trace:
+        """Resume the first occurrence of an offline step without repeating its parents."""
+        source = self.inspect(run_dir)
+        state = source.extensions.get(self.name, {})
+        if state.get("mock") is not True or "plan" not in state:
+            raise ValueError("Dapr Agents replay is unsupported for local tools or legacy traces")
+        changes = {} if mutations is None else mutations
+        if not isinstance(changes, dict) or set(changes) - {"name", "action"} or any(
+            not isinstance(v, str) or not v.strip() for v in changes.values()
+        ):
+            raise ValueError("Dapr replay accepts only non-empty name and action strings")
+        try:
+            loop = parse(yaml.safe_dump(state["plan"]))
+            ordered = _ordered(loop)
+            if from_step is None:
+                from_step = ordered[0].id
+            prefix = {}
+            for step in ordered:
+                record = state["checkpoints"][step.id]
+                if step.id == from_step:
+                    for key, value in changes.items():
+                        setattr(step, key, value)
+                    break
+                outputs = record["outputs"]
+                if not isinstance(outputs, dict) or set(outputs) != set(step.produces) or not all(
+                    isinstance(value, str) for value in outputs.values()
+                ):
+                    raise ValueError(f"Missing Dapr receipts for {step.id}")
+                for key in ("spent_minutes", "spent_tokens", "spent_dollars"):
+                    value = record["budget"][key]
+                    if not isfinite(value) or value < 0:
+                        raise ValueError(f"Invalid Dapr budget for {step.id}")
+                prefix[step.id] = record
+            else:
+                raise ValueError(f"Unknown Dapr replay step: {from_step}")
+            limit = source.extensions["loop_brakes"]["iterations"]
+            if type(limit) is not int or limit < 1:
+                raise ValueError("Invalid Dapr iteration limit")
+        except (KeyError, TypeError, ParseError, OverflowError) as exc:
+            raise ValueError("Incomplete Dapr replay checkpoint") from exc
+
+        target = Path(output_dir) if output_dir is not None else Path("runs") / f"replay-{uuid4().hex}"
+        if target.resolve().is_relative_to(Path(run_dir).resolve()):
+            raise ValueError("Replay must use a new directory outside the source run")
+        try:
+            target.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            raise ValueError("Replay output directory already exists") from exc
+        resume = _Resume(
+            str(Path(run_dir) / "run.json"), from_step, prefix, state.get("context", []),
+            None if changes else source.loopfile_hash,
+        )
+        return self.run(loop, output_dir=target, max_iterations=limit, verbose=False, _resume=resume)
+
     async def arun(self, loopfile: Loopfile, **kwargs) -> Trace:
         """Use a separate instance for each concurrent run."""
         if not self._running.acquire(blocking=False):
@@ -213,16 +298,19 @@ class DaprAgentsAdapter:
         output_dir: str | Path = "runs/latest",
         max_iterations: int = 5,
         verbose: bool = True,
+        _resume: _Resume | None = None,
     ) -> Trace:
         """Run registered tools or isolated offline tools, never a mix of the two."""
         self.outputs = {}
         Tool, Executor = _sdk()
         steps = _ordered(loopfile)
         caps = _limits(loopfile, max_iterations)
+        memory = None if _resume else AdapterMemory(loopfile, output_dir, self.name)
         if mock:
             # Arbitrary action strings need not be valid or unique Dapr names.
+            context = _resume.context if _resume else memory.recall()
             bindings = {s.id: f"step{i}" for i, s in enumerate(steps)}
-            executor = Executor(tools=[Tool(name=bindings[s.id], func=_receipt(s)) for s in steps])
+            executor = Executor(tools=[Tool(name=bindings[s.id], func=_receipt(s, context)) for s in steps])
         else:
             bindings = self.preflight(loopfile)
             executor = self.executor
@@ -235,6 +323,17 @@ class DaprAgentsAdapter:
         trace.provenance = {"artifact_hashes": {}}
         trace.extensions["loop_brakes"] = caps.copy()
         trace.extensions[self.name] = {"mock": mock, "bindings": bindings}
+        prefix = {}
+        if mock:
+            if _resume is not None:
+                trace.replay_of, trace.replay_from_step = _resume.source, _resume.step
+                trace.loopfile_hash = _resume.original_hash or trace.loopfile_hash
+                prefix = _resume.prefix
+                if prefix:
+                    trace.budget = next(reversed(prefix.values()))["budget"].copy()
+            trace.extensions[self.name].update(
+                plan=_offline_plan(loopfile), context=context, checkpoints=prefix.copy()
+            )
         if loopfile.tools:
             from .mcp_runtime import plan_mcp_runtime
 
@@ -246,8 +345,10 @@ class DaprAgentsAdapter:
         try:
             for iteration in range(1, caps["iterations"] + 1):
                 trace.iterations = iteration
-                self.outputs = {}
-                for step in steps:
+                self.outputs = {key: value["outputs"] for key, value in prefix.items()}
+                remaining = steps[len(prefix):]
+                prefix = {}  # A subsequent iteration always starts with an empty graph.
+                for step in remaining:
                     await self._dispatch(
                         step,
                         agents[step.uses],
@@ -272,6 +373,8 @@ class DaprAgentsAdapter:
             save_trace(trace, path)
             raise RuntimeError(f"Dapr Agents execution failed: {exc}") from exc
         finalize_trace(trace, outcome)
+        if memory is not None:
+            memory.remember(trace, outputs=self.outputs)
         save_trace(trace, path)
         if verbose:
             print(f"Dapr Agents {trace.engine['version']}: {len(trace.steps)} calls, {outcome}")
@@ -332,6 +435,10 @@ class DaprAgentsAdapter:
                 "iteration": trace.iterations,
             }
             exhausted = _exhausted(trace, caps, start, mock)
+            if mock and ok and trace.iterations == 1:
+                trace.extensions[self.name]["checkpoints"][step.id] = {
+                    "outputs": result.copy(), "budget": trace.budget.copy(),
+                }
             save_trace(trace, path)
             if ok:
                 self.outputs[step.id] = result.copy()

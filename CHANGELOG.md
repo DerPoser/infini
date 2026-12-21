@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Added
 - The optional [CrewAI adapter](adapters/crewai/) executes native crews with a deterministic local model, explicit dependency context, budget stops and portable traces. The CI example checks for unexpected changes to task inputs. Offline replay restores prior receipts. The adapter can compare Loopfiles, recall lessons and verify supplied text.
-- The optional [Dapr Agents adapter](adapters/dapr-agents/) checks local tool bindings before execution. Its receiving example distinguishes mismatched quantities from workflow failures.
+- The optional [Dapr Agents adapter](adapters/dapr-agents/) checks local tool bindings before execution. Three examples check inventory, translations and latency. Offline replay, semantic comparison, local lessons and text verification are available.
 
 ### Fixed
 - `conformance` and `certify` now run the selected offline engine, reject unsupported engines and compare the same expected trace fields. Empty suites no longer succeed.
